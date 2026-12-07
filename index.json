@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "indexVersion": 1796649993,
+  "generated": "2026-12-07T13:26:33Z",
+  "extensions": [
+    {
+      "id": "com.ferdinand99.sample-hello",
+      "name": "Sample: Hello",
+      "description": "A tiny sample extension: shows how many characters and lines are selected. It is here to show what an entry of the catalogue looks like.",
+      "author": "Nimble Newt",
+      "version": "1.0.0",
+      "license": "MIT",
+      "minAppVersion": "0.2.0",
+      "permissions": [
+        "editor.read",
+        "ui"
+      ],
+      "sha256": "227373c2910d963a0b5c2139a654fded0c6504055f954059087b06fe775b363a",
+      "size": 1122,
+      "url": "https://raw.githubusercontent.com/Ferdinand99/Nimble-Newt-Extensions/catalog/extensions/com.ferdinand99.sample-hello/1.0.0/com.ferdinand99.sample-hello-1.0.0.nnext"
+    }
+  ]
+}
