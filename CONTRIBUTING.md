@@ -17,8 +17,9 @@ Extensions in this catalogue are curated: every addition or new version is a pul
 1. Make the folder `extensions/<id>/<version>/src/` with `manifest.json`, the script named by `main`, and anything else it needs.
    Use LF line endings: the bytes of the files are what the hash and the signature are made from (`.gitattributes` stops Git
    from changing them).
-2. Run `npm ci`, then `node tools/catalog.mjs entry <id> <version>`. It writes `entry.json` from your sources: name, description,
-   author, permissions, and the SHA-256 and size of the package that is built from them. Read the permissions in it: they are
+2. Run `npm ci`, then `node tools/catalog.mjs entry <id> <version> --license <SPDX expression>` (for example `--license MIT`; the
+   licence is kept when you run it again). It writes `entry.json` from your sources: name, description, author, permissions, the licence, and
+   the SHA-256 and size of the package that is built from them. Read the permissions in it: they are
    what a reviewer, and then the user, will look at first.
 3. Run `npm test` and `node tools/catalog.mjs validate`. They check what CI checks: the schema of `entry.json`, that the package
    built from `src/` is the one `entry.json` describes (hash and size), that the permissions are the manifest's and are known, the
@@ -37,7 +38,7 @@ Extensions in this catalogue are curated: every addition or new version is a pul
 A published version never changes: a pull request that modifies a file of an existing `extensions/<id>/<version>/` is refused by
 CI, and so is an id and version that was published before and comes back with other bytes after its folder was deleted (the
 publish workflow keeps `published.json` on the `catalog` branch, a record of every id, version and SHA-256 that was ever published,
-which only grows). Copy the folder to a new version, change `version` in `manifest.json`, edit the sources, run `node tools/catalog.mjs entry <id> <version>`.
+which only grows). Copy the folder to a new version, change `version` in `manifest.json`, edit the sources, run `node tools/catalog.mjs entry <id> <version>` (it keeps the licence).
 The editor offers the newest version it can install (see `minAppVersion` in the manifest) and the index keeps the three newest.
 A user updates with **Update** in the catalogue; the editor never updates an extension by itself.
 
@@ -53,7 +54,8 @@ the rules it is judged by; a second job also runs the tests of the tools in the 
 
 The signing key is made once and lives only in a password manager and in the secrets of one GitHub environment. The publish workflow
 has two jobs: `build` (no secrets, `npm ci --ignore-scripts`, tests, validation) and `publish` (the secrets; it runs no Node and no
-npm: a pinned, checksum-checked minisign, a check of the site with `jq` and `sha256sum`, the signature, the push). Code that came from
+npm: a pinned, checksum-checked minisign, a check of the site with `jq` and `sha256sum` against the `entry.json` files of the commit that is
+published, so the build job cannot change what is signed beyond what reviewers approved; the signature; the push). Code that came from
 npm never runs where the key is.
 
 1. Make a key with a password (on any computer; `minisign` is available as a package or a download):
@@ -87,8 +89,12 @@ If the key is lost or must be replaced, publish a new public key in a new versio
 cannot use the catalogue after that. Rotate only when you have to. (The editor keeps its record of the newest index it has seen per key,
 so a new key starts clean.)
 
-## Licence
+## Licences
 
-This repository has no licence file yet: the code of the tools and the schemas are "all rights reserved" until one is chosen, and an
-extension in it is under the licence its author states. The maintainer decides (MIT would match the editor's own SDKs and snippets);
-until then, contributions are accepted on the understanding that the maintainer may license them.
+The tools, schemas, workflows and documentation of this repository are under the MIT licence (`LICENSE`). **Every extension is under
+its own licence**, which its author states: `license` in `entry.json` is an SPDX licence expression (https://spdx.org/licenses/), for
+example `MIT`, `Apache-2.0 OR MIT`, `GPL-3.0-or-later` or `MPL-2.0`. CI refuses an entry without one, or with an id that is not on the
+SPDX list or that SPDX has deprecated (`GPL-3.0` is: write `GPL-3.0-only` or `GPL-3.0-or-later`), or a custom text such as
+"proprietary" or `LicenseRef-...`. The licence appears in the catalogue's list in the editor and in the index. Put the licence text in
+`src/` (a file called `LICENSE`) and keep the licence of any code you bundle. A contribution to this repository is made under the
+licence its `entry.json` names, and the maintainer may refuse a licence that does not allow people to read, run and share the extension.

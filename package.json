@@ -13,6 +13,8 @@
     "node": ">=22"
   },
   "devDependencies": {
-    "ajv": "8.17.1"
+    "ajv": "8.17.1",
+    "spdx-expression-parse": "4.0.0",
+    "spdx-license-ids": "3.0.24"
   }
 }

@@ -55,6 +55,34 @@ describe("the editor's rules in the validator", () => {
       assert.ok(validateAll(root).problems.length > 0, what);
     }
   });
+  it("wants the licence of the extension, as an SPDX expression", () => {
+    for (const license of [undefined, "", "proprietary", "GPL-3.0", "Foo-1.0", "MIT OR"]) {
+      const root = dataCopy();
+      const f = join(dirOf(root), "entry.json");
+      const e = JSON.parse(readFileSync(f, "utf8"));
+      if (license === undefined) delete e.license;
+      else e.license = license;
+      writeFileSync(f, JSON.stringify(e));
+      assert.ok(validateAll(root).problems.length > 0, String(license));
+    }
+    const root = dataCopy();
+    const f = join(dirOf(root), "entry.json");
+    writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), license: "Apache-2.0 OR MIT" }));
+    assert.deepEqual(validateAll(root).problems, []);
+  });
+  it("writes the licence into entry.json and into the index, and asks for it when there is none", () => {
+    const root = dataCopy();
+    rmSync(join(dirOf(root), "entry.json"));
+    assert.throws(() => writeEntry(root, SAMPLE, "1.0.0"), /license/);
+    assert.throws(() => writeEntry(root, SAMPLE, "1.0.0", { license: "nope" }), /license/);
+    assert.equal(writeEntry(root, SAMPLE, "1.0.0", { license: "Apache-2.0 OR MIT" }).license, "Apache-2.0 OR MIT");
+    // Kept when the entry is written again.
+    assert.equal(writeEntry(root, SAMPLE, "1.0.0").license, "Apache-2.0 OR MIT");
+    const out = tmp();
+    const index = writeSite(root, out, { indexVersion: 3, generated: "g", source: COMMIT_A });
+    assert.equal(index.extensions[0].license, "Apache-2.0 OR MIT");
+    assert.equal(validateAll(ROOT).found[0].entry.license, "MIT");
+  });
   it("warns, and does not refuse, when a word mixes alphabets", () => {
     const root = dataCopy();
     change(root, { manifest: (m) => ({ ...m, author: "Ad\u0430" }) });
@@ -194,7 +222,7 @@ describe("the site check that runs where the key is", () => {
       }
       fn();
     });
-  const check = (site) => spawnSync("bash", [join(ROOT, "tools", "check-site.sh"), site, join(ROOT, "catalog.config.json")], { encoding: "utf8" });
+  const check = (site, repo = ROOT) => spawnSync("bash", [join(ROOT, "tools", "check-site.sh"), site, join(ROOT, "catalog.config.json"), repo], { encoding: "utf8" });
   const good = () => {
     const site = tmp();
     writeSite(ROOT, site, { indexVersion: 99, generated: "g", source: COMMIT_A });
@@ -237,6 +265,144 @@ describe("the site check that runs where the key is", () => {
     rec.versions[`${SAMPLE}@1.0.0`] = "0".repeat(64);
     writeFileSync(join(site5, "published.json"), JSON.stringify(rec));
     assert.match(check(site5).stderr, /not in published\.json with this hash/);
+  });
+});
+
+describe("the site is compared with what was approved (entry.json at the commit)", () => {
+  const have = !spawnSync("jq", ["--version"]).error;
+  const run = (name, fn) =>
+    it(name, (t) => {
+      if (!have) {
+        assert.ok(!process.env.REQUIRE_MINISIGN, "jq is required here but not installed");
+        return t.skip("jq is not installed");
+      }
+      fn();
+    });
+  const check = (site, repo) => spawnSync("bash", [join(ROOT, "tools", "check-site.sh"), site, join(ROOT, "catalog.config.json"), repo], { encoding: "utf8" });
+  const site = (repo) => {
+    const out = tmp();
+    writeSite(repo, out, { indexVersion: 99, generated: "g", source: COMMIT_A });
+    return out;
+  };
+  const pkg = (out) => join(out, "extensions", SAMPLE, "1.0.0", `${SAMPLE}-1.0.0.nnext`);
+  const sha = (b) => sha256(b);
+
+  run("accepts the site of the sources it is compared with", () => {
+    const repo = dataCopy();
+    const r = check(site(repo), repo);
+    assert.equal(r.status, 0, r.stderr);
+  });
+  run("refuses a changed package whose index entry and record were changed to match (the build step cannot change what is signed)", () => {
+    const repo = dataCopy();
+    const out = site(repo);
+    // What a tampered build step could do: another package, the index and the record say so too.
+    const evil = Buffer.concat([readFileSync(pkg(out)), Buffer.from("x")]);
+    writeFileSync(pkg(out), evil);
+    const idx = JSON.parse(readFileSync(join(out, "index.json"), "utf8"));
+    idx.extensions[0].sha256 = sha(evil);
+    idx.extensions[0].size = evil.length;
+    writeFileSync(join(out, "index.json"), JSON.stringify(idx));
+    const rec = JSON.parse(readFileSync(join(out, "published.json"), "utf8"));
+    rec.versions[`${SAMPLE}@1.0.0`] = sha(evil);
+    writeFileSync(join(out, "published.json"), JSON.stringify(rec));
+    const r = check(out, repo);
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /says something else than entry\.json at this commit/);
+  });
+  run("refuses another licence, permission, description or name than entry.json", () => {
+    for (const [k, v] of [["license", "GPL-3.0-only"], ["permissions", ["ui", "editor.write"]], ["description", "other"], ["name", "Other"], ["author", "Eve"], ["minAppVersion", "0.1.0"]]) {
+      const repo = dataCopy();
+      const out = site(repo);
+      const idx = JSON.parse(readFileSync(join(out, "index.json"), "utf8"));
+      idx.extensions[0][k] = v;
+      writeFileSync(join(out, "index.json"), JSON.stringify(idx));
+      assert.match(check(out, repo).stderr, /says something else than entry\.json/, k);
+    }
+  });
+  run("refuses an entry that is not in extensions/, and an index that leaves out a newer version", () => {
+    const repo = dataCopy();
+    const out = site(repo);
+    const idx = JSON.parse(readFileSync(join(out, "index.json"), "utf8"));
+    writeFileSync(join(out, "index.json"), JSON.stringify({ ...idx, extensions: [{ ...idx.extensions[0], id: "com.example.new", url: idx.extensions[0].url.split(SAMPLE).join("com.example.new") }] }));
+    assert.notEqual(check(out, repo).status, 0);
+    // 1.1.0 is in extensions/, but the site (built before it was added) lists only 1.0.0.
+    const repo2 = dataCopy();
+    const out2 = site(repo2);
+    cpSync(dirOf(repo2), dirOf(repo2, "1.1.0"), { recursive: true });
+    change(repo2, { version: "1.1.0", manifest: (m) => ({ ...m, version: "1.1.0" }) });
+    const r = check(out2, repo2);
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /does not list the newest 3 versions/);
+  });
+  run("wants the newest three versions, in the order of semantic versions", () => {
+    const repo = dataCopy();
+    for (const v of ["1.0.1", "1.10.0", "1.2.0", "2.0.0-rc.1", "2.0.0-rc.10", "2.0.0-rc.2"]) {
+      cpSync(dirOf(repo), dirOf(repo, v), { recursive: true });
+      change(repo, { version: v, manifest: (m) => ({ ...m, version: v }) });
+    }
+    const out = site(repo);
+    const r = check(out, repo);
+    assert.equal(r.status, 0, r.stderr);
+    const listed = JSON.parse(readFileSync(join(out, "index.json"), "utf8")).extensions.map((e) => e.version);
+    assert.deepEqual(listed.sort(), ["2.0.0-rc.1", "2.0.0-rc.10", "2.0.0-rc.2"].sort());
+  });
+});
+
+describe("the record is not started over by accident", () => {
+  const have = !spawnSync("jq", ["--version"]).error;
+  const run = (name, fn) =>
+    it(name, (t) => {
+      if (!have) {
+        assert.ok(!process.env.REQUIRE_MINISIGN, "jq is required here but not installed");
+        return t.skip("jq is not installed");
+      }
+      fn();
+    });
+  function repoWith(published) {
+    const repo = tmp();
+    const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...a], { cwd: repo, encoding: "utf8" }).trim();
+    git("init", "-q", "-b", "main");
+    writeFileSync(join(repo, "a"), "1");
+    git("add", "-A");
+    git("commit", "-q", "-m", "one");
+    const src = git("rev-parse", "HEAD");
+    if (published !== null) {
+      // The catalog branch as the publish workflow makes it, as the remote-tracking ref a full fetch gives.
+      git("checkout", "-q", "--orphan", "catalog");
+      git("rm", "-rfq", ".");
+      if (published !== "missing") writeFileSync(join(repo, "published.json"), published === "good" ? JSON.stringify({ schema: 1, source: src, versions: { "a.b@1.0.0": "0".repeat(64) } }) : published);
+      writeFileSync(join(repo, "index.json"), "{}");
+      git("add", "-A");
+      git("commit", "-q", "-m", "publish");
+      git("update-ref", "refs/remotes/origin/catalog", git("rev-parse", "HEAD"));
+      git("checkout", "-q", "main");
+    }
+    return repo;
+  }
+  const fetch = (repo) => {
+    const out = join(tmp(), "published.json");
+    const r = spawnSync("bash", [join(ROOT, "tools", "fetch-ledger.sh"), repo, out], { encoding: "utf8" });
+    return { ...r, out, has: existsSync(out) };
+  };
+
+  run("no catalog branch: the first publish, no record", () => {
+    const r = fetch(repoWith(null));
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.has, false);
+  });
+  run("a catalog branch with its record: the record is handed on", () => {
+    const r = fetch(repoWith("good"));
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(r.has);
+    assert.ok(parseLedger(readFileSync(r.out, "utf8")));
+  });
+  run("a catalog branch without published.json, or with one that cannot be read, fails", () => {
+    for (const how of ["missing", "not json", JSON.stringify({ schema: 2 }), JSON.stringify({ schema: 1, source: "x", versions: {} }), JSON.stringify({ schema: 1, source: "a".repeat(40), versions: { "a@b": "short" } })]) {
+      const r = fetch(repoWith(how));
+      assert.equal(r.status, 1, `${how}: ${r.stdout}${r.stderr}`);
+      assert.equal(r.has, false, "no half record is left behind");
+      assert.match(r.stderr, /catalog branch exists/);
+    }
   });
 });
 
@@ -303,6 +469,7 @@ describe("the workflows", () => {
     const c = code(publish);
     assert.match(c, /publish-check --head "\$GITHUB_SHA"/);
     assert.match(c, /fetch-depth: 0/);
-    assert.match(c, /origin\/catalog:published\.json/);
+    assert.match(c, /fetch-ledger\.sh/);
+    assert.doesNotMatch(c, /\|\| rm -f/, "a missing record is not silently dropped");
   });
 });

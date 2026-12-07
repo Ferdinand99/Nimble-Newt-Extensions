@@ -52,7 +52,8 @@ jobs:
         env:
           REQUIRE_MINISIGN: "1"
       - name: The record of what was published
-        run: git -C pr show origin/catalog:published.json > "$RUNNER_TEMP/published.json" 2> /dev/null || rm -f "$RUNNER_TEMP/published.json"
+        # Fails when the catalog branch exists without a readable record (see tools/fetch-ledger.sh).
+        run: bash "$TOOLS/tools/fetch-ledger.sh" pr "$RUNNER_TEMP/published.json"
       # Every extension: schema, package (built here) against entry.json, the editor's rules for the manifest and its texts,
       # permissions against the manifest, limits; and no id and version that was published before with other bytes.
       - name: Validate every entry
@@ -68,7 +69,7 @@ jobs:
         run: node "$TOOLS/tools/catalog.mjs" build --root pr --out "$RUNNER_TEMP/site" --ledger "$RUNNER_TEMP/published.json" --source "$(git -C pr rev-parse HEAD)"
       - name: The site is consistent
         run: |
-          bash "$TOOLS/tools/check-site.sh" "$RUNNER_TEMP/site" "$TOOLS/catalog.config.json"
+          bash "$TOOLS/tools/check-site.sh" "$RUNNER_TEMP/site" "$TOOLS/catalog.config.json" pr
 
   tools-of-this-change:
     name: Tests of the tools in this change

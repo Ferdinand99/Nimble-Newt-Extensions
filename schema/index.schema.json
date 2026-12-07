@@ -16,12 +16,13 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "name", "description", "author", "version", "permissions", "url", "sha256", "size"],
+        "required": ["id", "name", "description", "author", "version", "license", "permissions", "url", "sha256", "size"],
         "properties": {
           "id": { "type": "string", "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+)+$", "maxLength": 64 },
           "name": { "type": "string", "minLength": 1, "maxLength": 60 },
           "description": { "type": "string", "maxLength": 280 },
           "author": { "type": "string", "maxLength": 80 },
+          "license": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9.+() -]+$" },
           "version": { "type": "string", "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?$" },
           "minAppVersion": { "type": "string", "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?$" },
           "permissions": { "type": "array", "maxItems": 6, "uniqueItems": true, "items": { "type": "string", "maxLength": 40 } },

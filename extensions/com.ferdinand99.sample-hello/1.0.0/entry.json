@@ -5,6 +5,7 @@
   "description": "A tiny sample extension: shows how many characters and lines are selected. It is here to show what an entry of the catalogue looks like.",
   "author": "Nimble Newt",
   "version": "1.0.0",
+  "license": "MIT",
   "minAppVersion": "0.2.0",
   "permissions": [
     "editor.read",

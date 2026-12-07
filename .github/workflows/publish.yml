@@ -48,7 +48,8 @@ jobs:
         env:
           REQUIRE_MINISIGN: "1"
       - name: The record of what was published
-        run: git show origin/catalog:published.json > "$RUNNER_TEMP/published.json" 2> /dev/null || rm -f "$RUNNER_TEMP/published.json"
+        # Fails when the catalog branch exists without a readable record: the record is not started over by accident.
+        run: bash tools/fetch-ledger.sh . "$RUNNER_TEMP/published.json"
       - run: node tools/catalog.mjs validate --ledger "$RUNNER_TEMP/published.json"
       # An old state cannot be published again (re-running an old workflow run would sign it with a new index version).
       - name: This commit comes after the last published one
@@ -56,7 +57,7 @@ jobs:
       - name: Build the packages, the index and the record
         run: node tools/catalog.mjs build --out site --ledger "$RUNNER_TEMP/published.json" --source "$GITHUB_SHA"
       - name: The site is consistent
-        run: bash tools/check-site.sh site catalog.config.json
+        run: bash tools/check-site.sh site catalog.config.json .
       - name: Pack the site
         id: pack
         run: |
@@ -89,6 +90,7 @@ jobs:
             tools/check-site.sh
             catalog.pub
             catalog.config.json
+            extensions/*/*/entry.json
           sparse-checkout-cone-mode: false
           persist-credentials: false
       # minisign 0.12 for Linux from its own releases, with the SHA-256 of the file (checked here before it is unpacked). The file is
@@ -117,8 +119,10 @@ jobs:
           if tar -tf "$RUNNER_TEMP/artifact/site.tar" | grep -E '(^|/)\.\.(/|$)|^/'; then echo "::error::The archive has paths that leave its folder."; exit 1; fi
           mkdir site
           tar -xf "$RUNNER_TEMP/artifact/site.tar" -C site --no-same-owner --no-same-permissions
-      - name: The site is consistent
-        run: bash tools/check-site.sh site catalog.config.json
+      # Against what the reviewers approved: every entry of the index must equal its entry.json at this commit, the entries must be
+      # the newest versions of extensions/, and every package must be the one the index states.
+      - name: The site is what extensions/ at this commit says
+        run: bash tools/check-site.sh site catalog.config.json .
       - name: The signing key and its public half are in place
         env:
           CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}

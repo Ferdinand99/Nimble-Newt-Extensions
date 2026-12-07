@@ -36,6 +36,11 @@ Only `main` can publish. Nothing on that branch is edited by hand.
 
 The details are in the [documentation of the editor](https://github.com/Ferdinand99/Nimble-Newt/blob/main/docs/extensions.md#the-catalogue).
 
+## Licences
+
+The tools, schemas, workflows and documentation here are MIT licensed (`LICENSE`). Each extension carries its own licence, stated as an SPDX
+expression in its `entry.json` and shown in the editor's list.
+
 ## Adding an extension
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).

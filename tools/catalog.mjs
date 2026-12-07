@@ -15,7 +15,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileS
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import Ajv from "ajv";
-import { PERMISSIONS, checkId, checkText, mixesScripts, SEMVER, validateManifest } from "./rules.mjs";
+import { PERMISSIONS, checkId, checkLicense, checkText, mixesScripts, SEMVER, validateManifest } from "./rules.mjs";
 import { buildZip, readZip } from "./zip.mjs";
 
 export { PERMISSIONS };
@@ -162,6 +162,8 @@ export function checkExtension(root, { id, version, dir }, problems, toolsRoot =
   }
   const { entry: validEntry } = schemaValidators(toolsRoot);
   if (!validEntry(entry)) return fail(`entry.json does not match schema/entry.schema.json: ${errorsOf(validEntry)}`), null;
+  const badLicense = checkLicense(entry.license);
+  if (badLicense) fail(`entry.json: ${badLicense}`);
   if (entry.id !== id) fail(`entry.json says id ${entry.id}, the folder is ${id}`);
   if (entry.version !== version) fail(`entry.json says version ${entry.version}, the folder is ${version}`);
 
@@ -224,6 +226,7 @@ export function indexEntryProblems(e, baseUrl) {
   if (!Array.isArray(e.permissions) || e.permissions.length > 12 || new Set(e.permissions).size !== e.permissions.length || e.permissions.some((p) => typeof p !== "string" || p === "" || p.length > 40)) add("permissions are not valid");
   if (typeof e.url !== "string" || e.url.length > 512 || !e.url.startsWith(baseUrl) || e.url.length === baseUrl.length || !e.url.endsWith(".nnext") || /[?#@\\]|\/\.\.?(\/|$)|%2e/i.test(e.url.slice(baseUrl.length))) add("the package address is not a plain .nnext file under the catalogue's folder");
   else if (new URL(e.url).href !== e.url) add("the package address is not in its plain form");
+  add(checkLicense(e.license));
   if (!/^[0-9a-f]{64}$/.test(e.sha256 ?? "")) add("sha256 is not 64 lowercase hex digits");
   if (!Number.isInteger(e.size) || e.size < 1 || e.size > LIMITS.package) add("size is not between 1 byte and 5 MB");
   return problems;
@@ -360,13 +363,23 @@ export function writeSite(root, out, { indexVersion, generated, ledger = null, s
 }
 
 /** Writes entry.json for a folder from its sources. */
-export function writeEntry(root, id, version) {
+export function writeEntry(root, id, version, { license } = {}) {
   const dir = join(root, "extensions", id, version);
   const problems = [];
   const files = readSources(join(dir, "src"), problems, `${id}/${version}`);
   const mf = files.find((f) => f.name === "manifest.json");
   if (!mf) throw new Error("src/manifest.json is missing");
   const m = JSON.parse(mf.data.toString("utf8"));
+  // The licence is the contributor's statement and is not in the manifest: it is given with --license, or kept from the entry.json that is there.
+  let kept;
+  try {
+    kept = JSON.parse(readFileSync(join(dir, "entry.json"), "utf8")).license;
+  } catch {
+    kept = undefined;
+  }
+  const chosen = license ?? kept;
+  const bad = checkLicense(chosen);
+  if (bad) throw new Error(`${bad} (give the licence of the extension with --license <SPDX expression>)`);
   const bytes = buildZip(files);
   const entry = {
     $schema: "../../../schema/entry.schema.json",
@@ -375,6 +388,7 @@ export function writeEntry(root, id, version) {
     description: m.description ?? "",
     author: m.author ?? "",
     version: m.version,
+    license: chosen,
     ...(m.minAppVersion ? { minAppVersion: m.minAppVersion } : {}),
     permissions: [...(m.permissions ?? [])].sort(),
     sha256: sha256(bytes),
@@ -425,8 +439,8 @@ function cli(argv) {
     }
     case "entry": {
       const [id, version] = rest;
-      if (!id || !version) throw new Error("usage: entry <id> <version>");
-      const e = writeEntry(root, id, version);
+      if (!id || !version) throw new Error("usage: entry <id> <version> [--license <SPDX expression>]");
+      const e = writeEntry(root, id, version, { license: flag("--license") });
       console.log(`wrote extensions/${id}/${version}/entry.json (${e.size} bytes, sha256 ${e.sha256})`);
       return;
     }
@@ -467,7 +481,7 @@ function cli(argv) {
       return;
     }
     default:
-      console.error("usage: node tools/catalog.mjs validate | entry <id> <version> | build --out <dir> [--version N] | publish-check --head <commit> | immutable <git-ref>   (also --root <dir>, --ledger <published.json>)");
+      console.error("usage: node tools/catalog.mjs validate | entry <id> <version> [--license <SPDX>] | build --out <dir> [--version N] | publish-check --head <commit> | immutable <git-ref>   (also --root <dir>, --ledger <published.json>)");
       process.exit(2);
   }
 }

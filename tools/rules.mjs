@@ -3,13 +3,23 @@
 // of the editor; test/rules-cases.json is a file of cases with the answer of the editor (the editor's own test checks that file
 // against its code, test/rules.test.mjs checks it against this one). When a rule changes, change both and the cases.
 
-/** Characters that draw nothing or change how the text around them is drawn or ordered (the editor's `is_invisible`). */
+import { createRequire } from "node:module";
+import parseSpdx from "spdx-expression-parse";
+
+/**
+ * Characters that draw nothing, or that reorder or hide the text around them, and that no name, author, description or title needs
+ * (the editor's `is_invisible`): the soft hyphen, the Hangul and Khmer fillers, the Mongolian vowel separator, the zero-width space,
+ * the line and paragraph separators, the embeddings, overrides and isolates (U+202A to U+202E, U+2066 to U+2069), the word joiner and
+ * the invisible operators (U+2060 to U+206F), the byte-order mark, the annotation marks and the language tags.
+ * NOT refused, because ordinary text needs them: the zero-width non-joiner and joiner (U+200C, U+200D: Persian, Indic scripts, emoji
+ * sequences), the left-to-right and right-to-left marks (U+200E, U+200F), the Arabic letter mark (U+061C) and the Mongolian
+ * variation selectors (U+180B to U+180D).
+ */
 export function isInvisible(cp) {
   return (
-    cp === 0x00ad || cp === 0x061c || cp === 0x115f || cp === 0x1160 || cp === 0x17b4 || cp === 0x17b5 ||
-    (cp >= 0x180b && cp <= 0x180e) || (cp >= 0x200b && cp <= 0x200f) || (cp >= 0x2028 && cp <= 0x202e) ||
-    (cp >= 0x2060 && cp <= 0x206f) || cp === 0x3164 || cp === 0xfeff || cp === 0xffa0 || (cp >= 0xfff9 && cp <= 0xfffb) ||
-    (cp >= 0xe0000 && cp <= 0xe007f)
+    cp === 0x00ad || cp === 0x115f || cp === 0x1160 || cp === 0x17b4 || cp === 0x17b5 || cp === 0x180e || cp === 0x200b ||
+    (cp >= 0x2028 && cp <= 0x202e) || (cp >= 0x2060 && cp <= 0x206f) || cp === 0x3164 || cp === 0xfeff || cp === 0xffa0 ||
+    (cp >= 0xfff9 && cp <= 0xfffb) || (cp >= 0xe0000 && cp <= 0xe007f)
   );
 }
 
@@ -27,6 +37,38 @@ export function checkText(field, s, min, max, allowNewline = false) {
   if (chars.some((ch) => isInvisible(ch.codePointAt(0)))) return `${field} must not contain invisible or direction-changing characters`;
   if (min > 0 && s.trim() === "") return `${field} must not be blank`;
   return null;
+}
+
+const require = createRequire(import.meta.url);
+const SPDX_IDS = new Set(require("spdx-license-ids"));
+const SPDX_DEPRECATED = new Set(require("spdx-license-ids/deprecated"));
+
+/**
+ * The licence of an extension, as an SPDX licence expression (https://spdx.org/licenses/): `MIT`, `Apache-2.0 OR MIT`,
+ * `GPL-3.0-or-later`, `MIT AND (CC0-1.0 OR Unlicense)`, `Apache-2.0 WITH LLVM-exception`. Every id must be on the SPDX list, in its own
+ * spelling, and not deprecated (`GPL-3.0` is deprecated: write `GPL-3.0-only` or `GPL-3.0-or-later`). A licence that is not on the list
+ * (`LicenseRef-...`, "proprietary") is not accepted: the catalogue lists extensions that anyone may read and install, and a reviewer
+ * decides anything unusual. Returns a problem text or null. The editor only checks the form of the text (see `check_entry`).
+ */
+export function checkLicense(expr) {
+  if (typeof expr !== "string" || expr.trim() === "" || expr !== expr.trim() || expr.length > 128) return "license must be an SPDX licence expression such as MIT or Apache-2.0 OR MIT";
+  let tree;
+  try {
+    tree = parseSpdx(expr);
+  } catch {
+    return `license "${expr}" is not a valid SPDX licence expression (examples: MIT, Apache-2.0 OR MIT, GPL-3.0-or-later)`;
+  }
+  const bad = [];
+  const walk = (n) => {
+    if (n.license !== undefined) {
+      if (SPDX_DEPRECATED.has(n.license)) bad.push(`${n.license} is deprecated on the SPDX list (write its -only or -or-later form)`);
+      else if (!SPDX_IDS.has(n.license)) bad.push(`${n.license} is not on the SPDX licence list`);
+    }
+    if (n.left) walk(n.left);
+    if (n.right) walk(n.right);
+  };
+  walk(tree);
+  return bad.length ? `license "${expr}": ${bad.join("; ")}` : null;
 }
 
 /** A word that mixes the Latin, Cyrillic and Greek alphabets (the editor's `mixes_scripts`): how a name imitates another one. */
