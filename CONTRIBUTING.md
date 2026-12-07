@@ -59,7 +59,9 @@ published, so the build job cannot change what is signed beyond what reviewers a
 npm never runs where the key is.
 
 1. Make a key with a password (on any computer; `minisign` is available as a package or a download):
-   `minisign -G -p catalog.pub -s catalog.key`. This key is for the catalogue only, not the one that signs editor updates.
+   `minisign -G -p catalog.pub -s catalog.key` (with minisign 2.x add `-E`: its default SLH-DSA keys are not read by the app or
+   this workflow; the second line of `catalog.pub` must start with `RW`). This key is for the catalogue only, not the one that signs
+   editor updates.
 2. Commit `catalog.pub` to `main`.
 3. Settings, Environments, **New environment**, name **`catalog-signing`**. Under *Deployment branches and tags* choose *Selected
    branches and tags* and add `main` only. (Optionally add yourself as a required reviewer: then every publish waits for a click.)
