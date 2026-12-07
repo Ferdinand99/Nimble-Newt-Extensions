@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { checkId, checkLicense, checkText, isInvisible, mixesScripts, validateManifest } from "../tools/rules.mjs";
+import { checkId, checkLicense, checkText, isInvisible, isLicenseText, mixesScripts, validateManifest } from "../tools/rules.mjs";
 
 // The cases are the file of the editor's own test (crates/core/tests/data/catalogue-rules.json in Ferdinand99/Nimble-Newt), with the answer
 // of its code. Keep the two copies equal.
@@ -15,6 +15,25 @@ describe("the editor's rules for a manifest", () => {
       assert.equal(problems.length === 0, c.ok, problems.join("; "));
     });
   }
+});
+
+describe("the editor's rule for the form of a licence text", () => {
+  it("has the cases of the editor", () => assert.ok(cases.licenseForms.length > 15));
+  for (const c of cases.licenseForms) {
+    it(`${c.ok ? "accepts" : "refuses"}: ${c.name}`, () => {
+      // The form rule alone gives the answer of the editor ...
+      assert.equal(isLicenseText(c.value), c.ok);
+      // ... and the check of an entry applies it: a text the editor refuses is refused here, with the reason. Every text the editor
+      // accepts in these cases is a valid SPDX expression, so it passes both.
+      const problem = checkLicense(c.value);
+      assert.equal(problem === null, c.ok, `${JSON.stringify(c.value)}: ${problem}`);
+    });
+  }
+  it("says what is wrong with white space that the SPDX parser alone would let through", () => {
+    assert.match(checkLicense("MIT  OR ISC"), /plain form/);
+    assert.match(checkLicense("MIT\tOR ISC"), /plain form/);
+    assert.match(checkLicense(`MIT${String.fromCharCode(0xa0)}OR ISC`), /plain form/);
+  });
 });
 
 describe("texts", () => {

@@ -48,7 +48,10 @@ jobs:
         env:
           REQUIRE_MINISIGN: "1"
       - name: The record of what was published
-        # Fails when the catalog branch exists without a readable record: the record is not started over by accident.
+        # Fails when the catalog branch exists without a readable record, and when there is no branch or the record is empty and the
+        # repository variable CATALOG_FIRST_PUBLISH is not "true": the record is not started over by accident.
+        env:
+          CATALOG_FIRST_PUBLISH: ${{ vars.CATALOG_FIRST_PUBLISH }}
         run: bash tools/fetch-ledger.sh . "$RUNNER_TEMP/published.json"
       - run: node tools/catalog.mjs validate --ledger "$RUNNER_TEMP/published.json"
       # An old state cannot be published again (re-running an old workflow run would sign it with a new index version).

@@ -44,14 +44,27 @@ const SPDX_IDS = new Set(require("spdx-license-ids"));
 const SPDX_DEPRECATED = new Set(require("spdx-license-ids/deprecated"));
 
 /**
+ * The editor's `is_license_text` (crates/core/src/catalog.rs): the form of a licence text on an index entry. 1 to 128 characters, no space
+ * at either end, no two spaces in a row, and only ASCII letters and digits, `.`, `+`, `(`, `)`, `-` and the space. An index entry that
+ * fails it makes the editor refuse the index, so no entry may carry such a licence. test/rules-cases.json (`licenseForms`)
+ * holds the cases, with the answer of the editor.
+ */
+export function isLicenseText(s) {
+  return typeof s === "string" && s.length >= 1 && Buffer.byteLength(s) <= 128 && s === s.trim() && !s.includes("  ") && /^[A-Za-z0-9.+() -]+$/.test(s);
+}
+
+/**
  * The licence of an extension, as an SPDX licence expression (https://spdx.org/licenses/): `MIT`, `Apache-2.0 OR MIT`,
  * `GPL-3.0-or-later`, `MIT AND (CC0-1.0 OR Unlicense)`, `Apache-2.0 WITH LLVM-exception`. Every id must be on the SPDX list, in its own
  * spelling, and not deprecated (`GPL-3.0` is deprecated: write `GPL-3.0-only` or `GPL-3.0-or-later`). A licence that is not on the list
  * (`LicenseRef-...`, "proprietary") is not accepted: the catalogue lists extensions that anyone may read and install, and a reviewer
- * decides anything unusual. Returns a problem text or null. The editor only checks the form of the text (see `check_entry`).
+ * decides anything unusual. Returns a problem text or null. The editor checks the form of the text (`is_license_text`, applied to every
+ * entry of the index), and an entry it refuses is not shown at all, so the form is checked here too, before the SPDX parser (which is
+ * more lenient about white space): see `isLicenseText`.
  */
 export function checkLicense(expr) {
   if (typeof expr !== "string" || expr.trim() === "" || expr !== expr.trim() || expr.length > 128) return "license must be an SPDX licence expression such as MIT or Apache-2.0 OR MIT";
+  if (!isLicenseText(expr)) return `license "${expr}" must be written in plain form: letters, digits, dots, dashes, plus signs, brackets and single spaces only (no double spaces, no tabs or line breaks, no other characters)`;
   let tree;
   try {
     tree = parseSpdx(expr);

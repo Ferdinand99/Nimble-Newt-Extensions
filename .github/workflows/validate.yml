@@ -52,7 +52,10 @@ jobs:
         env:
           REQUIRE_MINISIGN: "1"
       - name: The record of what was published
-        # Fails when the catalog branch exists without a readable record (see tools/fetch-ledger.sh).
+        # Fails when the catalog branch exists without a readable record, and when there is no branch or the record is empty and the
+        # repository variable CATALOG_FIRST_PUBLISH is not "true" (see tools/fetch-ledger.sh).
+        env:
+          CATALOG_FIRST_PUBLISH: ${{ vars.CATALOG_FIRST_PUBLISH }}
         run: bash "$TOOLS/tools/fetch-ledger.sh" pr "$RUNNER_TEMP/published.json"
       # Every extension: schema, package (built here) against entry.json, the editor's rules for the manifest and its texts,
       # permissions against the manifest, limits; and no id and version that was published before with other bytes.
