@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Takes the record of what was published (published.json on the `catalog` branch) out of a checkout that has fetched origin/catalog.
 #
-#   tools/fetch-ledger.sh <repository-folder> <output-file>
+#   tools/fetch-ledger.sh <repository-folder> <output-file> [publish|validate]
 #
 # A `catalog` branch that exists must hold a readable published.json with at least one version in it: if it does not (the branch was
 # deleted, the file was deleted, the branch was rewritten, the file is damaged or was emptied) this fails, because going on without
@@ -12,16 +12,27 @@
 # publish has to be asked for: the repository variable CATALOG_FIRST_PUBLISH must be exactly "true" (Settings, Secrets and variables,
 # Actions, Variables; the workflows pass it in as the environment variable of the same name). It is set before the first publish and
 # removed after it; see CONTRIBUTING.md.
+#
+# The mode is "publish" (the default, used by the publish workflow: it writes the record, so it is the one that needs the variable) or
+# "validate" (the check of pull requests and of main: it only compares with the record). In validate mode a missing catalog branch is
+# fine, there is no record yet and nothing to compare against (a notice is printed), so main does not go red before the first publish.
+# A branch that exists with a missing, unreadable or empty record fails in both modes.
 set -euo pipefail
 
 repo="${1:?usage: fetch-ledger.sh <repository-folder> <output-file>}"
-out="${2:?usage: fetch-ledger.sh <repository-folder> <output-file>}"
+out="${2:?usage: fetch-ledger.sh <repository-folder> <output-file> [publish|validate]}"
+mode="${3:-publish}"
+case "$mode" in publish | validate) ;; *) echo "unknown mode: $mode (publish or validate)" >&2; exit 2 ;; esac
 rm -f "$out"
 
 first=false
 [ "${CATALOG_FIRST_PUBLISH:-}" = "true" ] && first=true
 
 if ! git -C "$repo" rev-parse --verify --quiet refs/remotes/origin/catalog > /dev/null; then
+  if [ "$mode" = validate ]; then
+    echo "::notice::There is no catalog branch yet, so there is no record of published versions to compare with. Nothing has been published; the publish workflow needs CATALOG_FIRST_PUBLISH=true to make the first record."
+    exit 0
+  fi
   if $first; then
     echo "There is no catalog branch yet, and CATALOG_FIRST_PUBLISH is true: this is the first publish, so there is no record of earlier ones."
     exit 0

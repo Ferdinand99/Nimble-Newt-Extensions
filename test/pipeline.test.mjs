@@ -380,12 +380,13 @@ describe("the record is not started over by accident", () => {
     return repo;
   }
   // `first` is the value of the repository variable CATALOG_FIRST_PUBLISH (undefined: not set).
-  const fetch = (repo, first) => {
+  // `mode` is the third argument of the script: "publish" (the default) or "validate".
+  const fetch = (repo, first, mode) => {
     const out = join(tmp(), "published.json");
     const env = { ...process.env };
     delete env.CATALOG_FIRST_PUBLISH;
     if (first !== undefined) env.CATALOG_FIRST_PUBLISH = first;
-    const r = spawnSync("bash", [join(ROOT, "tools", "fetch-ledger.sh"), repo, out], { encoding: "utf8", env });
+    const r = spawnSync("bash", [join(ROOT, "tools", "fetch-ledger.sh"), repo, out, ...(mode ? [mode] : [])], { encoding: "utf8", env });
     return { ...r, out, has: existsSync(out) };
   };
   const emptyRecord = JSON.stringify({ schema: 1, source: "a".repeat(40), versions: {} });
@@ -403,6 +404,28 @@ describe("the record is not started over by accident", () => {
       assert.match(r.stderr, /There is no catalog branch/);
       assert.match(r.stderr, /CATALOG_FIRST_PUBLISH/);
     }
+  });
+  run("validate: no catalog branch yet is fine (nothing to compare with), with or without the variable", () => {
+    for (const first of [undefined, "false", "true"]) {
+      const r = fetch(repoWith(null), first, "validate");
+      assert.equal(r.status, 0, `${JSON.stringify(first)}: ${r.stdout}${r.stderr}`);
+      assert.equal(r.has, false);
+      assert.match(r.stdout, /no record of published versions/);
+    }
+  });
+  run("validate: a catalog branch that exists still needs a readable record with versions in it", () => {
+    for (const how of ["missing", "not json", JSON.stringify({ schema: 2 }), emptyRecord]) {
+      const r = fetch(repoWith(how), undefined, "validate");
+      assert.equal(r.status, 1, `${how}: ${r.stdout}${r.stderr}`);
+      assert.equal(r.has, false, "no half record is left behind");
+    }
+    const good = fetch(repoWith("good"), undefined, "validate");
+    assert.equal(good.status, 0, good.stderr);
+    assert.ok(good.has);
+  });
+  run("an unknown mode is refused", () => {
+    const r = fetch(repoWith(null), "true", "sloppy");
+    assert.equal(r.status, 2);
   });
   run("a catalog branch with its record: the record is handed on", () => {
     const r = fetch(repoWith("good"));
@@ -507,6 +530,10 @@ describe("the workflows", () => {
     assert.match(c, /fetch-depth: 0/);
     assert.match(c, /fetch-ledger\.sh/);
     assert.doesNotMatch(c, /\|\| rm -f/, "a missing record is not silently dropped");
+  });
+  it("only the publish workflow needs the first publish to be asked for: validation reads the record in validate mode", () => {
+    assert.match(code(validate), /fetch-ledger\.sh" pr "\$RUNNER_TEMP\/published\.json" validate/);
+    assert.doesNotMatch(code(publish), /fetch-ledger\.sh.* validate/);
   });
   it("ask for the first publish with a repository variable, in both workflows that read the record", () => {
     for (const text of [publish, validate]) {
