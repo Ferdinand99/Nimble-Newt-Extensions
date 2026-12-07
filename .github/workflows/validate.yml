@@ -1,0 +1,91 @@
+name: Validate
+
+# What a pull request is checked with: the tools and schemas of the branch it wants to join (the base), not its own, so that a pull
+# request cannot change the rules it is judged by. A pull request that changes the tools is also run with its own tools in the second
+# job, and a change to tools/, schema/, test/ or .github/ is a change of code: it is reviewed as such (CODEOWNERS).
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: validate-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate the catalogue
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          path: pr
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out the base branch (its tools judge the pull request)
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - name: Choose the tools
+        run: |
+          # The base branch has tools once this repository is set up; the pull request that sets them up is checked with its own.
+          if [ -f base/tools/catalog.mjs ]; then echo "TOOLS=base" >> "$GITHUB_ENV"; else echo "TOOLS=pr" >> "$GITHUB_ENV"; fi
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+      # No install scripts of any dependency run.
+      - name: Install the tools' dependencies
+        working-directory: ${{ env.TOOLS }}
+        run: npm ci --ignore-scripts
+      - name: Install minisign (the tests sign with the real program)
+        run: sudo apt-get update && sudo apt-get install -y minisign unzip jq
+      - name: Tests of the tools
+        working-directory: ${{ env.TOOLS }}
+        run: npm test
+        env:
+          REQUIRE_MINISIGN: "1"
+      - name: The record of what was published
+        # Fails when the catalog branch exists without a readable record (see tools/fetch-ledger.sh).
+        run: bash "$TOOLS/tools/fetch-ledger.sh" pr "$RUNNER_TEMP/published.json"
+      # Every extension: schema, package (built here) against entry.json, the editor's rules for the manifest and its texts,
+      # permissions against the manifest, limits; and no id and version that was published before with other bytes.
+      - name: Validate every entry
+        run: node "$TOOLS/tools/catalog.mjs" validate --root pr --ledger "$RUNNER_TEMP/published.json"
+      # A published version never changes: a new version is a new folder.
+      - name: Published versions are unchanged
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: node "$TOOLS/tools/catalog.mjs" immutable "origin/$BASE_REF" --repo pr
+      # The index and the packages build (not signed here: pull requests have no access to the signing key).
+      - name: Build the site (dry run)
+        run: node "$TOOLS/tools/catalog.mjs" build --root pr --out "$RUNNER_TEMP/site" --ledger "$RUNNER_TEMP/published.json" --source "$(git -C pr rev-parse HEAD)"
+      - name: The site is consistent
+        run: |
+          bash "$TOOLS/tools/check-site.sh" "$RUNNER_TEMP/site" "$TOOLS/catalog.config.json" pr
+
+  tools-of-this-change:
+    name: Tests of the tools in this change
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - name: Install minisign
+        run: sudo apt-get update && sudo apt-get install -y minisign unzip jq
+      - run: npm test
+        env:
+          REQUIRE_MINISIGN: "1"
+      - run: node tools/catalog.mjs validate

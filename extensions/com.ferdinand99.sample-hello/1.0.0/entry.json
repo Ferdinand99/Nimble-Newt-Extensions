@@ -1,0 +1,16 @@
+{
+  "$schema": "../../../schema/entry.schema.json",
+  "id": "com.ferdinand99.sample-hello",
+  "name": "Sample: Hello",
+  "description": "A tiny sample extension: shows how many characters and lines are selected. It is here to show what an entry of the catalogue looks like.",
+  "author": "Nimble Newt",
+  "version": "1.0.0",
+  "license": "MIT",
+  "minAppVersion": "0.2.0",
+  "permissions": [
+    "editor.read",
+    "ui"
+  ],
+  "sha256": "227373c2910d963a0b5c2139a654fded0c6504055f954059087b06fe775b363a",
+  "size": 1122
+}

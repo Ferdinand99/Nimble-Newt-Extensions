@@ -1,0 +1,9 @@
+# Changes to what runs in CI, what signs and what the rules are need the maintainer's review.
+/tools/ @Ferdinand99
+/schema/ @Ferdinand99
+/test/ @Ferdinand99
+/.github/ @Ferdinand99
+/catalog.config.json @Ferdinand99
+/catalog.pub @Ferdinand99
+/package.json @Ferdinand99
+/package-lock.json @Ferdinand99
