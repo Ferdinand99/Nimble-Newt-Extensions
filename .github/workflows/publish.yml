@@ -1,0 +1,72 @@
+# Builds the packages and the index from the sources on main, signs the index with the catalogue's own minisign key and
+# publishes the result to the `catalog` branch, which the app reads (through raw.githubusercontent.com).
+#
+# One-time setup, see CONTRIBUTING.md ("Maintainers"):
+#   - repository secrets CATALOG_SIGNING_KEY (the contents of the minisign .key file) and CATALOG_SIGNING_KEY_PASSWORD;
+#   - the matching public key committed as catalog.pub.
+name: Publish
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One publish at a time, and never cancel one half-way: the branch is replaced at the end.
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Build, sign, publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install minisign
+        run: sudo apt-get update && sudo apt-get install -y minisign unzip
+      - run: npm test
+        env:
+          REQUIRE_MINISIGN: "1"
+      - run: node tools/catalog.mjs validate
+      - name: The signing key is in place
+        env:
+          CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
+        run: |
+          if [ -z "$CATALOG_SIGNING_KEY" ]; then
+            echo "::error::The secret CATALOG_SIGNING_KEY is not set, so nothing was published. See CONTRIBUTING.md (Maintainers)."
+            exit 1
+          fi
+          if [ ! -f catalog.pub ]; then
+            echo "::error::catalog.pub (the public key of the signing key) is not in the repository, so nothing was published."
+            exit 1
+          fi
+      - name: Build the packages and the index
+        run: node tools/catalog.mjs build --out site
+      - name: Sign the index
+        env:
+          CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
+          CATALOG_SIGNING_KEY_PASSWORD: ${{ secrets.CATALOG_SIGNING_KEY_PASSWORD }}
+        run: tools/sign.sh site catalog.pub
+      - name: Publish to the catalog branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd site
+          git init -q -b catalog
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Publish the catalogue ($(git -C .. rev-parse --short HEAD))"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" catalog

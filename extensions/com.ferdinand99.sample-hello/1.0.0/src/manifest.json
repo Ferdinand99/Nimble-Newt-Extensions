@@ -1,0 +1,14 @@
+{
+  "id": "com.ferdinand99.sample-hello",
+  "name": "Sample: Hello",
+  "version": "1.0.0",
+  "description": "A tiny sample extension: shows how many characters and lines are selected. It is here to show what an entry of the catalogue looks like.",
+  "author": "Nimble Newt",
+  "minAppVersion": "0.2.0",
+  "main": "main.js",
+  "permissions": ["editor.read", "ui"],
+  "contributes": {
+    "commands": [{ "id": "selectionSize", "title": "Sample: Selection size" }],
+    "menus": [{ "command": "selectionSize", "menu": "tools" }]
+  }
+}

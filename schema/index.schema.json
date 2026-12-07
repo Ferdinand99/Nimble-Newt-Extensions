@@ -1,0 +1,35 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/Ferdinand99/Nimble-Newt-Extensions/schema/index.schema.json",
+  "title": "index.json of the Nimble Newt extension catalogue (schema 1)",
+  "description": "Signed with minisign (index.json.minisig). The trusted comment of the signature is 'nn-catalog<TAB>index:<indexVersion><TAB>generated:<generated>'.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "indexVersion", "generated", "extensions"],
+  "properties": {
+    "schema": { "const": 1 },
+    "indexVersion": { "type": "integer", "minimum": 1, "description": "Seconds since 1970 at the time of the build; the app refuses an index with a lower number than one it has seen." },
+    "generated": { "type": "string", "maxLength": 40 },
+    "extensions": {
+      "type": "array",
+      "maxItems": 300,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "description", "author", "version", "permissions", "url", "sha256", "size"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+)+$", "maxLength": 64 },
+          "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+          "description": { "type": "string", "maxLength": 280 },
+          "author": { "type": "string", "maxLength": 80 },
+          "version": { "type": "string", "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?$" },
+          "minAppVersion": { "type": "string", "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(-[0-9A-Za-z.-]+)?$" },
+          "permissions": { "type": "array", "maxItems": 6, "uniqueItems": true, "items": { "type": "string", "maxLength": 40 } },
+          "url": { "type": "string", "pattern": "^https://[^?#]+\\.nnext$", "maxLength": 512 },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "size": { "type": "integer", "minimum": 1, "maximum": 5242880 }
+        }
+      }
+    }
+  }
+}

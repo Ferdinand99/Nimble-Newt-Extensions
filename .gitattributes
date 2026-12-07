@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.sh text eol=lf
+# The bytes of an extension's files are what the package, its hash and the signature are made from: never convert them.
+extensions/**/src/** -text
+*.nnext binary
