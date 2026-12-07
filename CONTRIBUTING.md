@@ -68,8 +68,17 @@ npm never runs where the key is.
    is available to every branch and every job. Never commit or paste the key anywhere else.
 5. Put the second line of `catalog.pub` (starts with `RW`) into `CATALOG_PUBLIC_KEY` in `crates/core/src/catalog.rs` of the
    editor and release a version of the editor with it. Until then the editor says that the catalogue is not set up.
-6. Run the **Publish** workflow (or push to `main`). The workflow stops with a clear message if the secret or `catalog.pub` is
+6. Before the first publish, set the repository **variable** `CATALOG_FIRST_PUBLISH` to `true` (Settings, Secrets and variables,
+   Actions, *Variables*, not a secret). Without it the **Publish** workflow refuses to go on when there is no `catalog` branch, or when
+   its `published.json` lists no version: an empty record looks the same as a first publish, and a deleted or emptied branch would
+   start the record over and switch off the protections that depend on it (an id and version never comes back with other bytes; a
+   publish must come after the last one). Only the value `true` counts, and the variable has no effect once a record with versions
+   exists (the log says so). **Remove the variable after the first publish.**
+7. Run the **Publish** workflow (or push to `main`). The workflow stops with a clear message if the secret or `catalog.pub` is
    missing, signs, checks the signature against `catalog.pub`, and replaces the `catalog` branch. The first publish creates the branch.
+   The check "Validate the catalogue" reads the record too (for pull requests, with the tools of the base branch). It does not need the
+   variable: with no `catalog` branch yet there is nothing to compare with and it prints a notice, so `main` is not red before the first
+   publish. A `catalog` branch that exists with a missing, unreadable or empty record still fails it.
 
 Repository settings that are not in the workflows and have to be set by hand (Settings of this repository):
 
@@ -78,7 +87,12 @@ Repository settings that are not in the workflows and have to be set by hand (Se
   Publish workflow still validates, but the review is the point).
 - **Actions, General, Workflow permissions**: *Allow GitHub Actions to create and approve pull requests* off. The default token
   stays read-only; only the `publish` job asks for write access, and only to replace the `catalog` branch.
-- If a rule is ever added for the `catalog` branch, it has to let the workflow replace it: the branch is rewritten on every publish.
+- **Protect the `catalog` branch** (a ruleset for it): restrict deletions, and let nobody but the workflow update it. The record
+  of what was published lives on this branch, and the editor reads the index from it. The publish job replaces the branch with a
+  force push, using the workflow's token, so the rule must allow that: do not tick "block force pushes" without adding **GitHub Actions**
+  (the app) to the bypass list of the ruleset, or the next publish fails. Restricting deletions needs no bypass for the workflow, since
+  it never deletes the branch. If the branch is ever deleted or its `published.json` is lost, the workflows refuse to publish (see
+  `CATALOG_FIRST_PUBLISH` above) until it is restored.
 - The GitHub Pages setting and its `github-pages` environment are not used by this repository and can be turned off.
 
 Publishing from anywhere but `main` is refused twice: the `publish` job only runs for `refs/heads/main`, and the environment only
