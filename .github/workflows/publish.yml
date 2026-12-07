@@ -1,9 +1,15 @@
-# Builds the packages and the index from the sources on main, signs the index with the catalogue's own minisign key and
-# publishes the result to the `catalog` branch, which the app reads (through raw.githubusercontent.com).
+# Builds the packages and the index from the sources on main, signs the index with the catalogue's own minisign key and publishes the
+# result to the `catalog` branch, which the editor reads (through raw.githubusercontent.com).
 #
-# One-time setup, see CONTRIBUTING.md ("Maintainers"):
-#   - repository secrets CATALOG_SIGNING_KEY (the contents of the minisign .key file) and CATALOG_SIGNING_KEY_PASSWORD;
-#   - the matching public key committed as catalog.pub.
+# Two jobs, so that the key is never near code that was downloaded from npm:
+#   build    no secrets, read-only token: npm ci --ignore-scripts, tests, validation, the site (index.json, packages, published.json).
+#   publish  the secrets (from the environment `catalog-signing`, which only `main` may use) and a token that can write the catalog
+#            branch. It runs no Node and no npm: it installs minisign from a pinned, checksum-checked download, checks that what the
+#            build job handed over is what the build job said (hash of the archive), looks at the site with jq and sha256sum
+#            (tools/check-site.sh), signs (tools/sign.sh) and pushes.
+#
+# One-time setup, see CONTRIBUTING.md ("Maintainers"): the environment `catalog-signing` (deployment branches: main only) with the
+# secrets CATALOG_SIGNING_KEY and CATALOG_SIGNING_KEY_PASSWORD in it, and catalog.pub in the repository.
 name: Publish
 
 on:
@@ -20,40 +26,111 @@ permissions:
   contents: read
 
 jobs:
-  publish:
-    name: Build, sign, publish
+  build:
+    name: Build the site
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
+    outputs:
+      site_sha256: ${{ steps.pack.outputs.site_sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          # The whole history: the commit of the last publish must be an ancestor of this one.
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: Install minisign
-        run: sudo apt-get update && sudo apt-get install -y minisign unzip
+      # No install scripts of any dependency run.
+      - run: npm ci --ignore-scripts
+      - name: Install minisign (the tests sign with the real program)
+        run: sudo apt-get update && sudo apt-get install -y minisign unzip jq
       - run: npm test
         env:
           REQUIRE_MINISIGN: "1"
-      - run: node tools/catalog.mjs validate
-      - name: The signing key is in place
+      - name: The record of what was published
+        run: git show origin/catalog:published.json > "$RUNNER_TEMP/published.json" 2> /dev/null || rm -f "$RUNNER_TEMP/published.json"
+      - run: node tools/catalog.mjs validate --ledger "$RUNNER_TEMP/published.json"
+      # An old state cannot be published again (re-running an old workflow run would sign it with a new index version).
+      - name: This commit comes after the last published one
+        run: node tools/catalog.mjs publish-check --head "$GITHUB_SHA" --ledger "$RUNNER_TEMP/published.json"
+      - name: Build the packages, the index and the record
+        run: node tools/catalog.mjs build --out site --ledger "$RUNNER_TEMP/published.json" --source "$GITHUB_SHA"
+      - name: The site is consistent
+        run: bash tools/check-site.sh site catalog.config.json
+      - name: Pack the site
+        id: pack
+        run: |
+          tar -cf "$RUNNER_TEMP/site.tar" -C site .
+          echo "site_sha256=$(sha256sum "$RUNNER_TEMP/site.tar" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: site
+          path: ${{ runner.temp }}/site.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Sign and publish
+    needs: build
+    # Only main publishes, also when the workflow is started by hand on another branch. The environment says the same for the secrets.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: catalog-signing
+    permissions:
+      contents: write
+    steps:
+      - name: Only main publishes
+        run: '[ "$GITHUB_REF" = "refs/heads/main" ] || { echo "::error::Only main publishes."; exit 1; }'
+      # Only the files this job runs are checked out: the scripts, the public key and the configuration. No node_modules, no npm.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          sparse-checkout: |
+            tools/sign.sh
+            tools/check-site.sh
+            catalog.pub
+            catalog.config.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      # minisign 0.12 for Linux from its own releases, with the SHA-256 of the file (checked here before it is unpacked). The file is
+      # also signed by the author of minisign (key RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3); the hash below is that of
+      # the file whose signature was checked when it was pinned.
+      - name: Install minisign (pinned)
+        env:
+          MINISIGN_URL: https://github.com/jedisct1/minisign/releases/download/0.12/minisign-0.12-linux.tar.gz
+          MINISIGN_SHA256: 9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/minisign.tar.gz" "$MINISIGN_URL"
+          echo "$MINISIGN_SHA256  $RUNNER_TEMP/minisign.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/minisign.tar.gz" -C "$RUNNER_TEMP/bin" --strip-components=2 minisign-linux/x86_64/minisign 2> /dev/null
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bin/minisign" -v
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: site
+          path: ${{ runner.temp }}/artifact
+      - name: What the build job made is what arrives
+        env:
+          EXPECTED: ${{ needs.build.outputs.site_sha256 }}
+        run: |
+          [ "$(sha256sum "$RUNNER_TEMP/artifact/site.tar" | cut -d' ' -f1)" = "$EXPECTED" ] || { echo "::error::The archive is not the one the build job made."; exit 1; }
+          if tar -tf "$RUNNER_TEMP/artifact/site.tar" | grep -E '(^|/)\.\.(/|$)|^/'; then echo "::error::The archive has paths that leave its folder."; exit 1; fi
+          mkdir site
+          tar -xf "$RUNNER_TEMP/artifact/site.tar" -C site --no-same-owner --no-same-permissions
+      - name: The site is consistent
+        run: bash tools/check-site.sh site catalog.config.json
+      - name: The signing key and its public half are in place
         env:
           CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
         run: |
           if [ -z "$CATALOG_SIGNING_KEY" ]; then
-            echo "::error::The secret CATALOG_SIGNING_KEY is not set, so nothing was published. See CONTRIBUTING.md (Maintainers)."
+            echo "::error::The secret CATALOG_SIGNING_KEY is not set in the environment catalog-signing, so nothing was published. See CONTRIBUTING.md (Maintainers)."
             exit 1
           fi
           if [ ! -f catalog.pub ]; then
             echo "::error::catalog.pub (the public key of the signing key) is not in the repository, so nothing was published."
             exit 1
           fi
-      - name: Build the packages and the index
-        run: node tools/catalog.mjs build --out site
       - name: Sign the index
         env:
           CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
@@ -68,5 +145,5 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
-          git commit -q -m "Publish the catalogue ($(git -C .. rev-parse --short HEAD))"
+          git commit -q -m "Publish the catalogue (source ${GITHUB_SHA})"
           git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" catalog

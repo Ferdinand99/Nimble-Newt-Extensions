@@ -22,35 +22,73 @@ Extensions in this catalogue are curated: every addition or new version is a pul
    what a reviewer, and then the user, will look at first.
 3. Run `npm test` and `node tools/catalog.mjs validate`. They check what CI checks: the schema of `entry.json`, that the package
    built from `src/` is the one `entry.json` describes (hash and size), that the permissions are the manifest's and are known, the
-   limits of the editor's installer (5 MB, 200 files, a 1 MB script, a 16 KB manifest, no links or odd file names), and that the
-   id is not one of the editor's own.
+   limits of the editor's installer (5 MB, 200 files, a 1 MB script, a 16 KB manifest, no links or odd file names), that the
+   id is not one of the editor's own, and **the editor's own rules for the manifest and the texts in it** (`tools/rules.mjs`, a port
+   of the editor's `validate_manifest` and `check_text`, tested against the same cases as the editor): ids, command and panel ids,
+   shortcuts, menus, `ui.panel` for panels, and in every name, author, description and title no control characters (a new line is
+   allowed in the description only) and no invisible or direction-changing characters (zero-width characters, joiners, the
+   left-to-right and right-to-left marks, embeddings, overrides and isolates, line and paragraph separators, the byte-order mark,
+   language tags). A word that mixes the Latin, Cyrillic and Greek alphabets is a warning; the editor marks such an entry in its list,
+   and a reviewer should look at the name.
 4. Open a pull request. Say what the extension does and why it needs each permission.
 
 ## New versions
 
 A published version never changes: a pull request that modifies a file of an existing `extensions/<id>/<version>/` is refused by
-CI. Copy the folder to a new version, change `version` in `manifest.json`, edit the sources, run `node tools/catalog.mjs entry <id> <version>`.
+CI, and so is an id and version that was published before and comes back with other bytes after its folder was deleted (the
+publish workflow keeps `published.json` on the `catalog` branch, a record of every id, version and SHA-256 that was ever published,
+which only grows). Copy the folder to a new version, change `version` in `manifest.json`, edit the sources, run `node tools/catalog.mjs entry <id> <version>`.
 The editor offers the newest version it can install (see `minAppVersion` in the manifest) and the index keeps the three newest.
 A user updates with **Update** in the catalogue; the editor never updates an extension by itself.
 
 Withdrawing a version is a pull request that deletes its folder; the next publish removes it from the index.
 
+## How a pull request is checked
+
+CI checks a pull request with the **tools of the branch it wants to join** (the base), not its own, so that a pull request cannot change
+the rules it is judged by; a second job also runs the tests of the tools in the change itself. A change to `tools/`, `schema/`,
+`test/` or `.github/` is a change of code and is reviewed as such (see `.github/CODEOWNERS`): keep it apart from a new extension.
+
 ## Maintainers
 
-The signing key is made once and lives only in a password manager and in two repository secrets.
+The signing key is made once and lives only in a password manager and in the secrets of one GitHub environment. The publish workflow
+has two jobs: `build` (no secrets, `npm ci --ignore-scripts`, tests, validation) and `publish` (the secrets; it runs no Node and no
+npm: a pinned, checksum-checked minisign, a check of the site with `jq` and `sha256sum`, the signature, the push). Code that came from
+npm never runs where the key is.
 
 1. Make a key with a password (on any computer; `minisign` is available as a package or a download):
    `minisign -G -p catalog.pub -s catalog.key`. This key is for the catalogue only, not the one that signs editor updates.
 2. Commit `catalog.pub` to `main`.
-3. Settings, Secrets and variables, Actions: add the secrets **`CATALOG_SIGNING_KEY`** (the whole contents of `catalog.key`) and
-   **`CATALOG_SIGNING_KEY_PASSWORD`** (the password). Never commit or paste the key anywhere else.
-4. Put the second line of `catalog.pub` (starts with `RW`) into `CATALOG_PUBLIC_KEY` in `crates/core/src/catalog.rs` of the
+3. Settings, Environments, **New environment**, name **`catalog-signing`**. Under *Deployment branches and tags* choose *Selected
+   branches and tags* and add `main` only. (Optionally add yourself as a required reviewer: then every publish waits for a click.)
+4. In that environment add the secrets **`CATALOG_SIGNING_KEY`** (the whole contents of `catalog.key`) and
+   **`CATALOG_SIGNING_KEY_PASSWORD`** (the password). They must be **environment** secrets, not repository secrets: a repository secret
+   is available to every branch and every job. Never commit or paste the key anywhere else.
+5. Put the second line of `catalog.pub` (starts with `RW`) into `CATALOG_PUBLIC_KEY` in `crates/core/src/catalog.rs` of the
    editor and release a version of the editor with it. Until then the editor says that the catalogue is not set up.
-5. Run the **Publish** workflow (or push to `main`). The workflow stops with a clear message if a secret or `catalog.pub` is
-   missing, signs, checks the signature against `catalog.pub`, and replaces the `catalog` branch.
+6. Run the **Publish** workflow (or push to `main`). The workflow stops with a clear message if the secret or `catalog.pub` is
+   missing, signs, checks the signature against `catalog.pub`, and replaces the `catalog` branch. The first publish creates the branch.
 
-Publishing needs "Read and write permissions" for the workflow token only for that job (it is declared in the workflow). If a
-branch protection rule covers `catalog`, exempt the workflow: the branch is rewritten on every publish.
+Repository settings that are not in the workflows and have to be set by hand (Settings of this repository):
+
+- **Branch protection (or a ruleset) for `main`**: require a pull request and the check "Validate the catalogue" (and "Tests of the
+  tools in this change"), no direct pushes, no force pushes. Without it a direct push to `main` skips the pull request checks (the
+  Publish workflow still validates, but the review is the point).
+- **Actions, General, Workflow permissions**: *Allow GitHub Actions to create and approve pull requests* off. The default token
+  stays read-only; only the `publish` job asks for write access, and only to replace the `catalog` branch.
+- If a rule is ever added for the `catalog` branch, it has to let the workflow replace it: the branch is rewritten on every publish.
+- The GitHub Pages setting and its `github-pages` environment are not used by this repository and can be turned off.
+
+Publishing from anywhere but `main` is refused twice: the `publish` job only runs for `refs/heads/main`, and the environment only
+hands the secrets to `main`. A publish whose commit does not come after the commit of the last publish (re-running an old workflow
+run) is refused too.
 
 If the key is lost or must be replaced, publish a new public key in a new version of the editor; versions of the editor with the old key
-cannot use the catalogue after that. Rotate only when you have to.
+cannot use the catalogue after that. Rotate only when you have to. (The editor keeps its record of the newest index it has seen per key,
+so a new key starts clean.)
+
+## Licence
+
+This repository has no licence file yet: the code of the tools and the schemas are "all rights reserved" until one is chosen, and an
+extension in it is under the licence its author states. The maintainer decides (MIT would match the editor's own SDKs and snippets);
+until then, contributions are accepted on the understanding that the maintainer may license them.

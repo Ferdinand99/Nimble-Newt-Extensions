@@ -13,14 +13,17 @@ editor shows those permissions before anything is installed, and the extension n
 extensions/<id>/<version>/src/        the files of the extension (manifest.json, main.js, ...)
 extensions/<id>/<version>/entry.json  what the contributor states: name, permissions, SHA-256 and size of the package
 schema/                               JSON Schema of entry.json and of the published index.json
-tools/                                the scripts that validate, build the packages and the index, and sign it
+tools/                                the scripts that validate, build the packages and the index, check the site and sign it
+test/                                 tests of the tools, and rules-cases.json (the editor's rules for a manifest, with its answers)
 catalog.config.json                   the address the packages are published at
 catalog.pub                           the public key of the signing key (added by the maintainer, see CONTRIBUTING.md)
 ```
 
 `index.json` and the packages are **generated**: when something reaches `main`, the *Publish* workflow validates every extension,
-builds the packages (the same sources always give the same bytes), writes `index.json`, signs it with a minisign key that
-only this repository's workflow has, and publishes the result to the `catalog` branch. Nothing on that branch is edited by hand.
+builds the packages (the same sources always give the same bytes), writes `index.json` and `published.json` (a record, only ever
+growing, of every id, version and hash that was published), and then, in a separate job with no code from npm, signs the index with a
+minisign key that only the `catalog-signing` environment of this repository has, and publishes the result to the `catalog` branch.
+Only `main` can publish. Nothing on that branch is edited by hand.
 
 ## How the editor trusts it
 

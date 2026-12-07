@@ -156,10 +156,10 @@ describe("validation", () => {
     const root = fixture();
     const mf = join(dirOf(root), "src", "manifest.json");
     const m = JSON.parse(readFileSync(mf, "utf8"));
-    writeFileSync(mf, JSON.stringify({ ...m, permissions: ["editor.read", "network"], scripts: {} }));
-    const p = problemsOf(root);
-    assert.ok(p.some((x) => /unknown permission "network"/.test(x)));
-    assert.ok(p.some((x) => /unknown field "scripts"/.test(x)));
+    writeFileSync(mf, JSON.stringify({ ...m, permissions: ["editor.read", "network"] }));
+    assert.ok(problemsOf(root).some((x) => /unknown permission "network"/.test(x)));
+    writeFileSync(mf, JSON.stringify({ ...m, scripts: {} }));
+    assert.ok(problemsOf(root).some((x) => /unknown field "scripts"/.test(x)));
   });
 
   it("refuses a missing manifest, a missing main file and an oversize script", () => {

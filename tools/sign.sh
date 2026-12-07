@@ -4,7 +4,8 @@
 #   CATALOG_SIGNING_KEY=<contents of the .key file> CATALOG_SIGNING_KEY_PASSWORD=<password> tools/sign.sh site catalog.pub
 #
 # The trusted comment names the index version and date (nn-catalog<TAB>index:N<TAB>generated:DATE); the app compares it with
-# index.json, so a signature cannot be paired with another index. The key never touches the repository or the log: it goes
+# index.json, so a signature cannot be paired with another index. This script needs minisign and jq and nothing else (no Node, no npm: it
+# runs in the job that holds the key, see .github/workflows/publish.yml). The key never touches the repository or the log: it goes
 # into a private temporary file that is removed on exit, and the password is given on standard input.
 set -euo pipefail
 
@@ -21,8 +22,8 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 printf '%s\n' "$CATALOG_SIGNING_KEY" > "$tmp/key"
 
-version="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).indexVersion' "$site/index.json")"
-generated="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).generated' "$site/index.json")"
+version="$(jq -er '.indexVersion | select(type == "number" and . > 0 and . == floor)' "$site/index.json")"
+generated="$(jq -er '.generated | select(type == "string")' "$site/index.json")"
 comment="$(printf 'nn-catalog\tindex:%s\tgenerated:%s' "$version" "$generated")"
 
 rm -f "$site/index.json.minisig"

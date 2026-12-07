@@ -15,7 +15,10 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileS
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import Ajv from "ajv";
+import { PERMISSIONS, checkId, checkText, mixesScripts, SEMVER, validateManifest } from "./rules.mjs";
 import { buildZip, readZip } from "./zip.mjs";
+
+export { PERMISSIONS };
 
 export const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
@@ -30,13 +33,9 @@ export const LIMITS = {
   indexEntries: 300,
   versionsPerExtension: 3,
 };
-export const PERMISSIONS = ["editor.read", "editor.write", "ui", "ui.panel", "clipboard.write", "storage"];
-const MANIFEST_KEYS = ["id", "name", "version", "description", "author", "minAppVersion", "main", "permissions", "contributes"];
-const ID_RE = /^[a-z0-9]+(\.[a-z0-9-]+)+$/;
 const SEMVER_RE = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$/;
 /** Ids of the extensions that ship inside the app: the app refuses to install anything under them. */
 const RESERVED_PREFIX = "app.";
-const DEVICE_NAMES = new Set(["con", "prn", "aux", "nul", "conin$", "conout$"]);
 
 export const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -124,29 +123,29 @@ export function listExtensions(root, problems) {
   return out;
 }
 
-let validators;
-function schemaValidators(root) {
-  if (!validators) {
+const validators = new Map();
+/** The schemas come from the tools' own folder (`toolsRoot`), never from the data that is being checked. */
+function schemaValidators(toolsRoot) {
+  if (!validators.has(toolsRoot)) {
     const ajv = new Ajv({ allErrors: true, strict: true });
-    validators = {
-      entry: ajv.compile(readJson(join(root, "schema", "entry.schema.json"))),
-      index: ajv.compile(readJson(join(root, "schema", "index.schema.json"))),
-    };
+    validators.set(toolsRoot, {
+      entry: ajv.compile(readJson(join(toolsRoot, "schema", "entry.schema.json"))),
+      index: ajv.compile(readJson(join(toolsRoot, "schema", "index.schema.json"))),
+    });
   }
-  return validators;
+  return validators.get(toolsRoot);
 }
 const errorsOf = (v) => (v.errors ?? []).map((e) => `${e.instancePath || "/"} ${e.message}`).join("; ");
 
 /**
  * Checks one extension folder against everything the app and the index rely on. Returns the entry and the package, or null.
  */
-export function checkExtension(root, { id, version, dir }, problems) {
+export function checkExtension(root, { id, version, dir }, problems, toolsRoot = ROOT, warnings = []) {
   const label = `extensions/${id}/${version}`;
   const fail = (m) => problems.push(`${label}: ${m}`);
   const before = problems.length;
-  if (!ID_RE.test(id) || id.length > 64) fail("the folder name is not a valid extension id");
-  const first = id.split(".")[0].toLowerCase();
-  if (DEVICE_NAMES.has(first) || /^(com|lpt)[1-9]$/.test(first)) fail("the id starts with a name Windows reserves");
+  const badId = checkId(id);
+  if (badId) fail(`the folder name is not a valid extension id: ${badId}`);
   if (id.startsWith(RESERVED_PREFIX)) fail(`ids starting with "${RESERVED_PREFIX}" belong to the extensions that ship inside the app`);
   if (!SEMVER_RE.test(version)) fail("the folder name is not a valid version (x.y.z)");
 
@@ -161,7 +160,7 @@ export function checkExtension(root, { id, version, dir }, problems) {
   } catch (e) {
     return fail(`entry.json is not valid JSON: ${e.message}`), null;
   }
-  const { entry: validEntry } = schemaValidators(root);
+  const { entry: validEntry } = schemaValidators(toolsRoot);
   if (!validEntry(entry)) return fail(`entry.json does not match schema/entry.schema.json: ${errorsOf(validEntry)}`), null;
   if (entry.id !== id) fail(`entry.json says id ${entry.id}, the folder is ${id}`);
   if (entry.version !== version) fail(`entry.json says version ${entry.version}, the folder is ${version}`);
@@ -176,8 +175,11 @@ export function checkExtension(root, { id, version, dir }, problems) {
   } catch (e) {
     return fail(`manifest.json is not valid JSON: ${e.message}`), null;
   }
-  for (const k of Object.keys(manifest)) if (!MANIFEST_KEYS.includes(k)) fail(`manifest.json has an unknown field "${k}"`);
-  for (const p of manifest.permissions ?? []) if (!PERMISSIONS.includes(p)) fail(`manifest.json asks for an unknown permission "${p}"`);
+  // The editor's own rules for a manifest and the texts in it (tools/rules.mjs), so that nothing is merged that the editor would refuse.
+  for (const p of validateManifest(manifest)) fail(`manifest.json: ${p}`);
+  for (const [what, text] of [["name", manifest.name], ["author", manifest.author]]) {
+    if (typeof text === "string" && mixesScripts(text)) warnings.push(`${label}: a word of the ${what} mixes the Latin, Cyrillic or Greek alphabet (can imitate another name): look at it in the review`);
+  }
   for (const k of ["id", "name", "version", "description", "author"]) {
     if ((manifest[k] ?? "") !== (entry[k] ?? "")) fail(`${k}: entry.json says ${JSON.stringify(entry[k])}, manifest.json says ${JSON.stringify(manifest[k])}`);
   }
@@ -206,22 +208,106 @@ export function checkExtension(root, { id, version, dir }, problems) {
   return problems.length === before ? { entry, bytes } : null;
 }
 
-/** Everything under extensions/, checked. `problems` is empty when all is well. */
-export function validateAll(root = ROOT) {
+/**
+ * The rules of the editor for one entry of the index (`check_entry` in crates/core/src/catalog.rs): an entry that breaks one is left
+ * out by the editor, so the build refuses to make an index that has one.
+ */
+export function indexEntryProblems(e, baseUrl) {
   const problems = [];
+  const add = (p) => p && problems.push(`${e.id}: ${p}`);
+  add(checkId(e.id));
+  add(checkText("name", e.name, 1, 60));
+  add(checkText("description", e.description ?? "", 0, 280, true));
+  add(checkText("author", e.author ?? "", 0, 80));
+  if (!SEMVER.test(e.version)) add("version is not a semantic version");
+  if (e.minAppVersion !== undefined && !SEMVER.test(e.minAppVersion)) add("minAppVersion is not a semantic version");
+  if (!Array.isArray(e.permissions) || e.permissions.length > 12 || new Set(e.permissions).size !== e.permissions.length || e.permissions.some((p) => typeof p !== "string" || p === "" || p.length > 40)) add("permissions are not valid");
+  if (typeof e.url !== "string" || e.url.length > 512 || !e.url.startsWith(baseUrl) || e.url.length === baseUrl.length || !e.url.endsWith(".nnext") || /[?#@\\]|\/\.\.?(\/|$)|%2e/i.test(e.url.slice(baseUrl.length))) add("the package address is not a plain .nnext file under the catalogue's folder");
+  else if (new URL(e.url).href !== e.url) add("the package address is not in its plain form");
+  if (!/^[0-9a-f]{64}$/.test(e.sha256 ?? "")) add("sha256 is not 64 lowercase hex digits");
+  if (!Number.isInteger(e.size) || e.size < 1 || e.size > LIMITS.package) add("size is not between 1 byte and 5 MB");
+  return problems;
+}
+
+/**
+ * Everything under extensions/, checked. `problems` is empty when all is well. `ledger` (see below) is the record of what was
+ * published before. Tools and schemas are read from `toolsRoot`, the data from `root`.
+ */
+export function validateAll(root = ROOT, { toolsRoot = ROOT, ledger = null } = {}) {
+  const problems = [];
+  const warnings = [];
   const found = [];
   const list = listExtensions(root, problems);
   for (const ext of list) {
-    const r = checkExtension(root, ext, problems);
+    const r = checkExtension(root, ext, problems, toolsRoot, warnings);
     if (r) found.push({ ...ext, ...r });
   }
+  problems.push(...ledgerProblems(ledger, found));
   const ids = new Set(found.map((f) => f.id));
   if (found.length === 0 && problems.length === 0) problems.push("the catalogue lists no extension");
-  return { problems, found, ids };
+  return { problems, warnings, found, ids };
+}
+
+// ---- the record of what was published ----------------------------------------------------------------------------------
+//
+// `published.json` on the `catalog` branch (written by the publish workflow, never by hand) lists every id@version that was ever
+// published with the SHA-256 of its package, and the commit of this repository it was built from. It only grows. A version that
+// was withdrawn (its folder deleted) stays in it, so that the same id and version can never come back with other bytes, and a
+// publish from a commit that is not a descendant of the commit of the last publish is refused (re-running an old workflow run
+// would otherwise sign an old state with a new index version).
+
+export function parseLedger(text) {
+  if (text === null || text === undefined || text === "") return null;
+  const v = JSON.parse(text);
+  const ok = v && v.schema === 1 && typeof v.source === "string" && /^[0-9a-f]{40}$/.test(v.source) && v.versions && typeof v.versions === "object" &&
+    Object.entries(v.versions).every(([k, h]) => /^[^@]+@[^@]+$/.test(k) && /^[0-9a-f]{64}$/.test(h));
+  if (!ok) throw new Error("published.json is not a record this tool wrote");
+  return v;
+}
+
+/** Problems: a version that is in the record with another hash than the package that is in the sources now. */
+export function ledgerProblems(ledger, found) {
+  if (!ledger) return [];
+  const problems = [];
+  for (const f of found) {
+    const was = ledger.versions[`${f.id}@${f.version}`];
+    if (was !== undefined && was !== f.entry.sha256) {
+      problems.push(`extensions/${f.id}/${f.version}: this version was published with another package (sha256 ${was}); a published id and version never comes back with other bytes, even after it was withdrawn: publish a new version`);
+    }
+  }
+  return problems;
+}
+
+/** The record after this publish: everything that was in it, and every version that is now in the sources. */
+export function nextLedger(ledger, found, source) {
+  const versions = { ...(ledger?.versions ?? {}) };
+  for (const f of found) versions[`${f.id}@${f.version}`] = f.entry.sha256;
+  const sorted = Object.fromEntries(Object.entries(versions).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  return { schema: 1, source, versions: sorted };
+}
+
+/** Refuses a publish whose commit does not come after the commit of the last publish. `isAncestor(a, b)` tells if a is an ancestor of (or is) b. */
+export function ancestryProblems(ledger, head, isAncestor) {
+  if (!ledger) return [];
+  if (!isAncestor(ledger.source, head)) {
+    return [`the commit ${head} does not come after ${ledger.source}, the commit of the last publish: an old state cannot be published again (re-run of an old workflow run, or a branch that is not main)`];
+  }
+  return [];
+}
+
+function gitIsAncestor(cwd) {
+  return (a, b) => {
+    try {
+      execFileSync("git", ["merge-base", "--is-ancestor", a, b], { cwd, stdio: "ignore" });
+      return true;
+    } catch {
+      return false;
+    }
+  };
 }
 
 /** The index of `found` (the output of validateAll): the newest versions of each extension, with their addresses. */
-export function buildIndex(found, { baseUrl, indexVersion, generated }, root = ROOT) {
+export function buildIndex(found, { baseUrl, indexVersion, generated }, toolsRoot = ROOT) {
   const byId = new Map();
   for (const f of found) byId.set(f.id, [...(byId.get(f.id) ?? []), f]);
   const extensions = [];
@@ -233,7 +319,9 @@ export function buildIndex(found, { baseUrl, indexVersion, generated }, root = R
     }
   }
   const index = { schema: 1, indexVersion, generated, extensions };
-  const { index: validIndex } = schemaValidators(root);
+  const bad = extensions.flatMap((e) => indexEntryProblems(e, baseUrl));
+  if (bad.length) throw new Error(`the index would hold entries that the editor leaves out:\n- ${bad.join("\n- ")}`);
+  const { index: validIndex } = schemaValidators(toolsRoot);
   if (!validIndex(index)) throw new Error(`the index does not match schema/index.schema.json: ${errorsOf(validIndex)}`);
   const text = JSON.stringify(index, null, 2) + "\n";
   if (Buffer.byteLength(text) > LIMITS.index) throw new Error("the index is larger than the app accepts (512 KB)");
@@ -248,15 +336,19 @@ const LANDING = `<!doctype html>
 See <a href="https://github.com/Ferdinand99/Nimble-Newt-Extensions">the repository</a>.</p>
 `;
 
-/** Writes the files that are published: the index, the packages of the indexed versions, a note. Returns the index. */
-export function writeSite(root, out, { indexVersion, generated }) {
-  const { problems, found } = validateAll(root);
+/**
+ * Writes the files that are published: the index, the packages of the indexed versions, the record of what was published, a note.
+ * Returns the index.
+ */
+export function writeSite(root, out, { indexVersion, generated, ledger = null, source = null, toolsRoot = ROOT }) {
+  const { problems, found } = validateAll(root, { toolsRoot, ledger });
   if (problems.length) throw new Error(`the catalogue is not valid:\n- ${problems.join("\n- ")}`);
-  const cfg = loadConfig(root);
-  const { index, text } = buildIndex(found, { baseUrl: cfg.baseUrl, indexVersion, generated }, root);
+  const cfg = loadConfig(toolsRoot);
+  const { index, text } = buildIndex(found, { baseUrl: cfg.baseUrl, indexVersion, generated }, toolsRoot);
   mkdirSync(out, { recursive: true });
   writeFileSync(join(out, "index.json"), text);
   writeFileSync(join(out, "README.txt"), "Generated by tools/catalog.mjs. Do not edit: this branch is replaced on every publish.\n");
+  if (source) writeFileSync(join(out, "published.json"), JSON.stringify(nextLedger(ledger, found, source), null, 2) + "\n");
   const wanted = new Set(index.extensions.map((e) => `${e.id}@${e.version}`));
   for (const f of found) {
     if (!wanted.has(`${f.id}@${f.version}`)) continue;
@@ -313,9 +405,17 @@ function cli(argv) {
     const i = rest.indexOf(name);
     return i >= 0 ? rest[i + 1] : undefined;
   };
+  // --root: the folder with the extensions to check (default: this repository). The tools, schemas and configuration are always
+  // the ones next to this file, so a pull request can be checked with the tools of the branch it wants to join.
+  const root = resolve(flag("--root") ?? ROOT);
+  const ledgerText = () => {
+    const f = flag("--ledger");
+    return f && existsSync(f) ? readFileSync(f, "utf8") : null;
+  };
   switch (cmd) {
     case "validate": {
-      const { problems, found } = validateAll();
+      const { problems, warnings, found } = validateAll(root, { ledger: parseLedger(ledgerText()) });
+      for (const w of warnings) console.log(`::warning::${w}`);
       if (problems.length) {
         console.error(`The catalogue is not valid:\n- ${problems.join("\n- ")}`);
         process.exit(1);
@@ -326,7 +426,7 @@ function cli(argv) {
     case "entry": {
       const [id, version] = rest;
       if (!id || !version) throw new Error("usage: entry <id> <version>");
-      const e = writeEntry(ROOT, id, version);
+      const e = writeEntry(root, id, version);
       console.log(`wrote extensions/${id}/${version}/entry.json (${e.size} bytes, sha256 ${e.sha256})`);
       return;
     }
@@ -335,16 +435,29 @@ function cli(argv) {
       const indexVersion = Number(flag("--version") ?? Math.floor(Date.now() / 1000));
       if (!Number.isSafeInteger(indexVersion) || indexVersion < 1) throw new Error("--version must be a positive integer");
       const generated = new Date(indexVersion * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
-      const index = writeSite(ROOT, resolve(out), { indexVersion, generated });
+      const index = writeSite(root, resolve(out), { indexVersion, generated, ledger: parseLedger(ledgerText()), source: flag("--source") ?? null });
       console.log(`built ${index.extensions.length} entries, index version ${indexVersion} (${generated}) in ${out}`);
+      return;
+    }
+    case "publish-check": {
+      // The commit that is about to be published must come after the commit of the last publish (published.json).
+      const head = flag("--head");
+      if (!head) throw new Error("usage: publish-check --head <commit> [--ledger <published.json>] [--repo <dir>]");
+      const problems = ancestryProblems(parseLedger(ledgerText()), head, gitIsAncestor(flag("--repo") ?? ROOT));
+      if (problems.length) {
+        console.error(problems.join("\n"));
+        process.exit(1);
+      }
+      console.log("this commit comes after the last published one");
       return;
     }
     case "immutable": {
       const ref = rest[0];
-      if (!ref) throw new Error("usage: immutable <git-ref>");
-      const changes = execFileSync("git", ["diff", "--name-status", "--no-renames", `${ref}...HEAD`, "--", "extensions"], { cwd: ROOT, encoding: "utf8" });
-      // --no-renames shows a rename as a delete and an add, which is what a published version must not suffer either way:
-      // a file that is gone from an old version and appears elsewhere is only a new version. Modified files are the problem.
+      if (!ref || ref.startsWith("--")) throw new Error("usage: immutable <git-ref> [--repo <dir>]");
+      const changes = execFileSync("git", ["diff", "--name-status", "--no-renames", `${ref}...HEAD`, "--", "extensions"], { cwd: flag("--repo") ?? ROOT, encoding: "utf8" });
+      // --no-renames shows a rename as a delete and an add: what a published version must not suffer is a changed file; a file that
+      // is gone from an old version and appears elsewhere is only a new version. (A withdrawn version coming back with other bytes
+      // is caught by the record, see ledgerProblems.)
       const problems = immutableProblems(changes);
       if (problems.length) {
         console.error(`Published versions changed:\n- ${problems.join("\n- ")}`);
@@ -354,7 +467,7 @@ function cli(argv) {
       return;
     }
     default:
-      console.error("usage: node tools/catalog.mjs validate | entry <id> <version> | build --out <dir> [--version N] | immutable <git-ref>");
+      console.error("usage: node tools/catalog.mjs validate | entry <id> <version> | build --out <dir> [--version N] | publish-check --head <commit> | immutable <git-ref>   (also --root <dir>, --ledger <published.json>)");
       process.exit(2);
   }
 }
