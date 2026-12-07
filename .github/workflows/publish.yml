@@ -142,7 +142,7 @@ jobs:
         env:
           CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
           CATALOG_SIGNING_KEY_PASSWORD: ${{ secrets.CATALOG_SIGNING_KEY_PASSWORD }}
-        run: tools/sign.sh site catalog.pub
+        run: bash tools/sign.sh site catalog.pub
       - name: Publish to the catalog branch
         env:
           GH_TOKEN: ${{ github.token }}
